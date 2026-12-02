@@ -1,0 +1,18 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // DEVELOPMENT ONLY: these open rules allow anyone with the project config
+    // to read/write your store. Do NOT deploy them for a real shop.
+    // Before going live, enable Firebase Authentication and restrict access
+    // to authenticated staff / your store's authorized users.
+    match /products/{barcode} {
+      allow read, write: if true;
+    }
+    match /active_cart/{cartId} {
+      allow read, write: if cartId == "current_counter";
+    }
+    match /sales/{saleId} {
+      allow read, write: if true;
+    }
+  }
+}

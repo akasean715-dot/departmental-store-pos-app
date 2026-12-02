@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172554">
+  <title>Department Store POS</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><div class="brand-mark">DS</div><div><strong>Department Store</strong><small>POINT OF SALE</small></div></div>
+    <div class="connection"><span id="connectionDot"></span><span id="connectionText">Connecting…</span></div>
+  </header>
+
+  <nav class="tabs" aria-label="Main navigation">
+    <button class="tab active" data-view="billing">Billing Counter</button>
+    <button class="tab" data-view="inventory">Inventory Manager</button>
+    <button class="tab" data-view="reports">Revenue &amp; Reports</button>
+  </nav>
+
+  <main>
+    <section id="billingView" class="view active">
+      <div class="page-heading"><div><p class="eyebrow">CHECKOUT</p><h1>Billing Counter</h1><p class="muted">Scan products on your phone or counter device. The cart syncs live.</p></div><div class="live-pill"><span></span> Live cart sync</div></div>
+      <div class="billing-layout">
+        <section class="panel scan-panel">
+          <div class="panel-head"><div><h2>Add products</h2><p class="muted">Scan a barcode / QR code or search manually</p></div></div>
+          <div class="search-row"><input id="productSearch" type="search" placeholder="Search product name or barcode…" autocomplete="off"><button id="searchButton" class="btn primary">Search</button></div>
+          <div id="searchResults" class="search-results"></div>
+          <div class="scanner-box">
+            <div class="scanner-heading"><div><strong>Camera scanner</strong><p class="muted">Use your phone's rear camera for best results</p></div><button id="cameraToggle" class="btn dark">Start Camera</button></div>
+            <div id="reader" class="reader"></div>
+            <p id="scannerStatus" class="hint">Camera is stopped.</p>
+          </div>
+          <div class="quick-note"><span class="note-icon">↔</span><span>Open this same page on your phone and laptop to share one live counter cart.</span></div>
+        </section>
+
+        <section class="panel cart-panel">
+          <div class="panel-head cart-title"><div><h2>Current bill</h2><p class="muted"><span id="cartItemCount">0</span> different products</p></div><button id="clearCart" class="btn subtle small">Clear cart</button></div>
+          <div id="cartItems" class="cart-items"><div class="empty-state"><div class="empty-icon">🛒</div><strong>Your cart is empty</strong><p>Scan or search for a product to begin.</p></div></div>
+          <div class="totals">
+            <div><span>Subtotal</span><strong id="subtotal">₹0.00</strong></div>
+            <div><span>Total GST</span><strong id="gstTotal">₹0.00</strong></div>
+            <div class="grand"><span>Grand total</span><strong id="grandTotal">₹0.00</strong></div>
+          </div>
+          <button id="checkoutButton" class="btn success checkout" disabled>Complete Sale <span id="checkoutAmount">₹0.00</span></button>
+          <p class="checkout-footnote">Choose Cash or UPI in the next step. Stock is deducted when the sale is saved.</p>
+        </section>
+      </div>
+    </section>
+
+    <section id="inventoryView" class="view">
+      <div class="page-heading"><div><p class="eyebrow">CATALOGUE</p><h1>Inventory Manager</h1><p class="muted">Create and maintain your barcode-linked product catalogue.</p></div><button id="addProductButton" class="btn primary">＋ Add product</button></div>
+      <section class="panel">
+        <div class="table-toolbar"><input id="inventorySearch" type="search" placeholder="Filter products by name or barcode…"><span id="inventoryCount" class="muted">Loading products…</span></div>
+        <div class="table-wrap"><table><thead><tr><th>Barcode / QR</th><th>Product</th><th>Price</th><th>GST</th><th>Stock</th><th>Actions</th></tr></thead><tbody id="inventoryRows"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div>
+      </section>
+    </section>
+
+    <section id="reportsView" class="view">
+      <div class="page-heading"><div><p class="eyebrow">BUSINESS OVERVIEW</p><h1>Revenue &amp; Reports</h1><p class="muted">Sales performance and payment collection summary.</p></div><button id="refreshReports" class="btn subtle">↻ Refresh</button></div>
+      <div class="report-grid">
+        <article class="metric-card"><span>Today's Revenue</span><strong id="todayRevenue">₹0.00</strong><small id="todayBills">0 bills</small></article>
+        <article class="metric-card"><span>Monthly Revenue</span><strong id="monthRevenue">₹0.00</strong><small id="monthBills">0 bills</small></article>
+        <article class="metric-card"><span>Annual Revenue</span><strong id="yearRevenue">₹0.00</strong><small id="yearBills">0 bills</small></article>
+      </div>
+      <section class="panel report-controls"><div><h2>Report period</h2><p class="muted">Annual summary date basis</p></div><label class="toggle-label"><input id="financialYearToggle" type="checkbox"> Indian Financial Year (Apr–Mar)</label></section>
+      <section class="panel payment-panel"><div><h2>Cash vs UPI</h2><p class="muted" id="paymentPeriodLabel">Current month</p></div><div class="payment-split"><div><span class="payment-dot cash"></span><span>Cash</span><strong id="cashTotal">₹0.00</strong></div><div><span class="payment-dot upi"></span><span>UPI</span><strong id="upiTotal">₹0.00</strong></div></div></section>
+      <section class="panel recent-panel"><div class="panel-head"><div><h2>Recent bills</h2><p class="muted">Latest completed transactions</p></div></div><div class="table-wrap"><table><thead><tr><th>Bill ID</th><th>Time</th><th>Payment</th><th>Items</th><th>Grand total</th><th>Receipt</th></tr></thead><tbody id="recentBills"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></section>
+    </section>
+  </main>
+
+  <div id="productModal" class="modal" aria-hidden="true"><div class="modal-card"><div class="modal-head"><div><p class="eyebrow">PRODUCT DETAILS</p><h2 id="productModalTitle">Add product</h2></div><button class="icon-button" data-close="productModal" aria-label="Close">×</button></div>
+    <form id="productForm"><label>Barcode / QR string<input id="formBarcode" required maxlength="180" placeholder="Scan code or enter manually"></label><label>Product name<input id="formName" required maxlength="120" placeholder="e.g. Rice 5kg"></label><div class="form-grid"><label>Selling price (₹)<input id="formPrice" type="number" min="0" step="0.01" required></label><label>GST (%)<select id="formGst"><option>0</option><option>5</option><option>12</option><option>18</option><option>28</option></select></label></div><label>Stock quantity<input id="formStock" type="number" min="0" step="1" required></label><div class="modal-actions"><button type="button" class="btn subtle" data-close="productModal">Cancel</button><button type="submit" class="btn primary">Save product</button></div></form>
+  </div></div>
+
+  <div id="paymentModal" class="modal" aria-hidden="true"><div class="modal-card compact"><div class="modal-head"><div><p class="eyebrow">PAYMENT</p><h2>Complete this sale</h2></div><button class="icon-button" data-close="paymentModal">×</button></div><p class="muted">Select how the customer paid.</p><div class="payment-choices"><button class="payment-choice" data-payment="Cash"><span>💵</span><strong>Cash</strong></button><button class="payment-choice" data-payment="UPI"><span>📱</span><strong>UPI</strong></button></div><p class="hint">Grand total: <strong id="paymentGrandTotal">₹0.00</strong></p></div></div>
+
+  <div id="receiptModal" class="modal" aria-hidden="true"><div class="modal-card receipt-card"><div class="modal-head no-print"><div><p class="eyebrow">TRANSACTION COMPLETE</p><h2>Receipt</h2></div><button class="icon-button" data-close="receiptModal">×</button></div><div id="receiptContent" class="receipt-content"></div><div class="modal-actions no-print"><button class="btn subtle" data-close="receiptModal">Close</button><button id="printReceipt" class="btn primary">Print receipt</button></div></div></div>
+
+  <div id="toast" class="toast" role="status"></div>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
