@@ -34,7 +34,7 @@ function totals(items = cart) {
 }
 function renderCart() {
   const host = $("cartItems");
-  $("cartItemCount").textContent = cart.length;
+  $("cartItemCount").textContent = cart.reduce((sum, item) => sum + Number(item.qty || 0), 0);
   if (!cart.length) host.innerHTML = `<div class="empty-state"><div class="empty-icon">🛒</div><strong>Your cart is empty</strong><p>Scan or search for a product to begin.</p></div>`;
   else host.innerHTML = cart.map(item => `<div class="cart-item" data-barcode="${escapeAttr(item.barcode)}">
     <div class="cart-product"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.barcode)} · ${Number(item.gstPercent || 0)}% GST</small></div>

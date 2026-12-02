@@ -33,16 +33,14 @@
           <div id="searchResults" class="search-results"></div>
           <div class="scanner-box">
             <div class="scanner-heading"><div><strong>Camera scanner</strong><p class="muted">Use your phone's rear camera for best results</p></div><button id="cameraToggle" class="btn dark">Start Camera</button></div>
-            <div class="scanner-preview">
-              <div id="reader" class="reader" aria-label="Live barcode and QR code camera preview"></div>
-            </div>
-            <p id="scannerStatus" class="hint" role="status">Camera is stopped.</p>
+            <div id="reader" class="reader"></div>
+            <p id="scannerStatus" class="hint">Camera is stopped.</p>
           </div>
           <div class="quick-note"><span class="note-icon">↔</span><span>Open this same page on your phone and laptop to share one live counter cart.</span></div>
         </section>
 
         <section class="panel cart-panel">
-          <div class="panel-head cart-title"><div><h2>Current bill</h2><p class="muted"><span id="cartItemCount">0</span> different products</p></div><button id="clearCart" class="btn subtle small">Clear cart</button></div>
+          <div class="panel-head cart-title"><div><h2>Current bill</h2><p class="muted"><span id="cartItemCount">0</span> items in this bill</p></div><button id="clearCart" class="btn subtle small">Clear cart</button></div>
           <div id="cartItems" class="cart-items"><div class="empty-state"><div class="empty-icon">🛒</div><strong>Your cart is empty</strong><p>Scan or search for a product to begin.</p></div></div>
           <div class="totals">
             <div><span>Subtotal</span><strong id="subtotal">₹0.00</strong></div>
