@@ -1,0 +1,266 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
+import {
+  getFirestore, doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  onSnapshot, query, where, orderBy, limit, Timestamp, runTransaction,
+  enableIndexedDbPersistence
+} from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { firebaseConfig } from "./firebase-config.js";
+
+const app = initializeApp(firebaseConfig);
+const db = getFirestore(app);
+const productsCol = collection(db, "products");
+const salesCol = collection(db, "sales");
+const cartRef = doc(db, "active_cart", "current_counter");
+const money = n => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n || 0));
+const $ = id => document.getElementById(id);
+let cart = [], products = [], scanner = null, cameraRunning = false, lastScanAt = 0, scanCooldown = false;
+let editingBarcode = null, currentReceipt = null, reportSales = [];
+
+try { await enableIndexedDbPersistence(db); }
+catch (e) { console.warn("Offline persistence unavailable (often because another tab is open):", e.code || e); }
+
+function toast(message, type = "") {
+  const el = $("toast"); el.textContent = message; el.className = `toast show ${type}`;
+  clearTimeout(toast.timer); toast.timer = setTimeout(() => el.className = "toast", 2800);
+}
+function setConnection(ok, label) {
+  $("connectionDot").className = ok ? "online" : "offline";
+  $("connectionText").textContent = label;
+}
+function totals(items = cart) {
+  const subtotal = items.reduce((s, i) => s + Number(i.price) * Number(i.qty), 0);
+  const gstTotal = items.reduce((s, i) => s + Number(i.price) * Number(i.qty) * Number(i.gstPercent || 0) / 100, 0);
+  return { subtotal, gstTotal, grandTotal: subtotal + gstTotal };
+}
+function renderCart() {
+  const host = $("cartItems");
+  $("cartItemCount").textContent = cart.length;
+  if (!cart.length) host.innerHTML = `<div class="empty-state"><div class="empty-icon">🛒</div><strong>Your cart is empty</strong><p>Scan or search for a product to begin.</p></div>`;
+  else host.innerHTML = cart.map(item => `<div class="cart-item" data-barcode="${escapeAttr(item.barcode)}">
+    <div class="cart-product"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.barcode)} · ${Number(item.gstPercent || 0)}% GST</small></div>
+    <div class="qty-control"><button data-qty="-1" aria-label="Decrease quantity">−</button><strong>${item.qty}</strong><button data-qty="1" aria-label="Increase quantity">+</button></div>
+    <div class="line-price">${money(item.price * item.qty)}</div><button class="remove-item" data-remove aria-label="Remove item">×</button></div>`).join("");
+  const t = totals();
+  $("subtotal").textContent = money(t.subtotal); $("gstTotal").textContent = money(t.gstTotal);
+  $("grandTotal").textContent = money(t.grandTotal); $("checkoutAmount").textContent = money(t.grandTotal);
+  $("checkoutButton").disabled = !cart.length;
+}
+function escapeHtml(s = "") { return String(s).replace(/[&<>"']/g, c => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c])); }
+function escapeAttr(s = "") { return escapeHtml(s); }
+function cartWrite(next) {
+  return setDoc(cartRef, { items: next, updatedAt: Timestamp.now() });
+}
+onSnapshot(cartRef, snap => {
+  cart = snap.exists() ? (snap.data().items || []) : [];
+  renderCart(); setConnection(navigator.onLine, navigator.onLine ? "Connected · live sync" : "Offline");
+}, err => { console.error(err); setConnection(false, "Sync unavailable"); toast("Cannot read the shared cart. Check Firestore rules.", "error"); });
+window.addEventListener("online", () => setConnection(true, "Online · live sync"));
+window.addEventListener("offline", () => setConnection(false, "Offline"));
+
+async function addBarcode(code) {
+  const barcode = String(code || "").trim();
+  if (!barcode) return;
+  try {
+    const snap = await getDoc(doc(productsCol, barcode));
+    if (!snap.exists()) {
+      $("formBarcode").value = barcode; $("formName").value = ""; $("formPrice").value = "";
+      $("formGst").value = "0"; $("formStock").value = "1"; editingBarcode = null;
+      $("productModalTitle").textContent = "Add scanned product"; openModal("productModal");
+      toast("Barcode not found. Add it as a new product."); return;
+    }
+    const p = snap.data();
+    if (Number(p.stock) <= 0) { toast(`${p.name} is out of stock.`, "error"); return; }
+    await runTransaction(db, async tx => {
+      const fresh = await tx.get(cartRef);
+      const items = fresh.exists() ? (fresh.data().items || []) : [];
+      const idx = items.findIndex(x => x.barcode === barcode);
+      if (idx >= 0) items[idx] = { ...items[idx], qty: Number(items[idx].qty) + 1 };
+      else items.push({ barcode, name: p.name, price: Number(p.price), gstPercent: Number(p.gstPercent || 0), qty: 1 });
+      tx.set(cartRef, { items, updatedAt: Timestamp.now() });
+    });
+    highlightScan(); playBeep(); toast(`${p.name} added to bill.`, "success");
+  } catch (e) { console.error(e); toast("Could not add product. Check your connection and Firestore rules.", "error"); }
+}
+function highlightScan() {
+  $("reader").classList.add("scan-success"); setTimeout(() => $("reader").classList.remove("scan-success"), 450);
+}
+function playBeep() {
+  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = .07; osc.start(); osc.stop(ctx.currentTime + .11); osc.onended = () => ctx.close(); } catch {}
+}
+async function startCamera() {
+  if (!window.Html5Qrcode) { toast("Scanner library did not load. Check your internet connection.", "error"); return; }
+  try {
+    scanner = scanner || new Html5Qrcode("reader");
+    const cameras = await Html5Qrcode.getCameras();
+    if (!cameras.length) throw new Error("No camera found.");
+    const rear = cameras.find(c => /back|rear|environment/i.test(c.label));
+    const cameraId = rear?.id || cameras[cameras.length - 1].id;
+    await scanner.start(cameraId, { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
+      decoded => {
+        const now = Date.now();
+        if (scanCooldown || now - lastScanAt < 1500) return;
+        scanCooldown = true; lastScanAt = now; addBarcode(decoded);
+        setTimeout(() => { scanCooldown = false; }, 1500);
+      }, () => {});
+    cameraRunning = true; $("cameraToggle").textContent = "Stop Camera"; $("scannerStatus").textContent = "Camera active. Point it at a barcode or QR code.";
+  } catch (e) { console.error(e); toast(e.message || "Unable to start camera. Allow camera access and use HTTPS.", "error"); }
+}
+async function stopCamera() {
+  if (scanner && cameraRunning) { try { await scanner.stop(); } catch {} }
+  cameraRunning = false; $("cameraToggle").textContent = "Start Camera"; $("scannerStatus").textContent = "Camera is stopped.";
+}
+$("cameraToggle").addEventListener("click", () => cameraRunning ? stopCamera() : startCamera());
+window.addEventListener("pagehide", () => { if (cameraRunning) scanner?.stop().catch(() => {}); });
+
+async function searchProducts() {
+  const term = $("productSearch").value.trim().toLowerCase();
+  if (!term) { $("searchResults").innerHTML = ""; return; }
+  try {
+    const snap = await getDocs(productsCol);
+    const matches = snap.docs.map(d => ({ barcode: d.id, ...d.data() })).filter(p => p.name.toLowerCase().includes(term) || p.barcode.toLowerCase().includes(term)).slice(0, 12);
+    $("searchResults").innerHTML = matches.length ? matches.map(p => `<button class="result-row" data-add="${escapeAttr(p.barcode)}"><span><strong>${escapeHtml(p.name)}</strong><small>${escapeHtml(p.barcode)} · Stock ${p.stock}</small></span><b>${money(p.price)}</b></button>`).join("") : `<p class="hint">No matching product found.</p>`;
+  } catch (e) { toast("Product search failed.", "error"); }
+}
+$("searchButton").addEventListener("click", searchProducts);
+$("productSearch").addEventListener("keydown", e => { if (e.key === "Enter") searchProducts(); });
+$("searchResults").addEventListener("click", e => { const b = e.target.closest("[data-add]"); if (b) addBarcode(b.dataset.add); });
+$("cartItems").addEventListener("click", async e => {
+  const row = e.target.closest("[data-barcode]"); if (!row) return;
+  const code = row.dataset.barcode;
+  const next = cart.map(i => ({ ...i }));
+  const idx = next.findIndex(i => i.barcode === code); if (idx < 0) return;
+  if (e.target.closest("[data-remove]")) next.splice(idx, 1);
+  else if (e.target.closest("[data-qty]")) {
+    next[idx].qty += Number(e.target.closest("[data-qty]").dataset.qty);
+    if (next[idx].qty <= 0) next.splice(idx, 1);
+  } else return;
+  try { await cartWrite(next); } catch (err) { toast("Could not update cart.", "error"); }
+});
+$("clearCart").addEventListener("click", async () => { if (!cart.length || !confirm("Clear the current shared cart?")) return; await cartWrite([]); });
+$("checkoutButton").addEventListener("click", () => { $("paymentGrandTotal").textContent = money(totals().grandTotal); openModal("paymentModal"); });
+document.querySelectorAll("[data-payment]").forEach(b => b.addEventListener("click", () => completeSale(b.dataset.payment)));
+
+async function completeSale(paymentMode) {
+  if (!cart.length) return;
+  const saleId = crypto.randomUUID();
+  try {
+    let savedSale;
+    await runTransaction(db, async tx => {
+      const freshCart = await tx.get(cartRef);
+      const items = freshCart.exists() ? (freshCart.data().items || []) : [];
+      if (!items.length) throw new Error("The cart is empty.");
+      const productSnaps = [];
+      for (const item of items) productSnaps.push([item, await tx.get(doc(productsCol, item.barcode))]);
+      for (const [item, pSnap] of productSnaps) {
+        if (!pSnap.exists()) throw new Error(`Product ${item.name} no longer exists.`);
+        const stock = Number(pSnap.data().stock || 0);
+        if (stock < Number(item.qty)) throw new Error(`Not enough stock for ${item.name}. Available: ${stock}.`);
+      }
+      const t = totals(items);
+      savedSale = { items, subtotal: t.subtotal, gstTotal: t.gstTotal, grandTotal: t.grandTotal, paymentMode, createdAt: Timestamp.now() };
+      tx.set(doc(salesCol, saleId), savedSale);
+      for (const [item, pSnap] of productSnaps) tx.update(doc(productsCol, item.barcode), { stock: Number(pSnap.data().stock) - Number(item.qty) });
+      tx.set(cartRef, { items: [], updatedAt: Timestamp.now() });
+    });
+    closeModal("paymentModal"); currentReceipt = { id: saleId, ...savedSale };
+    showReceipt(currentReceipt); toast("Sale saved and stock updated.", "success"); loadInventory(); loadReports();
+  } catch (e) { console.error(e); toast(e.message || "Checkout failed. No stock was deducted.", "error"); }
+}
+function showReceipt(sale) {
+  const date = sale.createdAt?.toDate ? sale.createdAt.toDate() : new Date();
+  const t = { subtotal: sale.subtotal, gstTotal: sale.gstTotal, grandTotal: sale.grandTotal };
+  $("receiptContent").innerHTML = `<div class="receipt-brand"><strong>DEPARTMENT STORE</strong><small>SALES RECEIPT</small></div><div class="receipt-meta"><span>Bill ID</span><b>${escapeHtml(sale.id)}</b><span>Date</span><b>${date.toLocaleString("en-IN")}</b><span>Payment</span><b>${escapeHtml(sale.paymentMode)}</b></div><div class="receipt-lines"><div class="receipt-line header"><span>Item</span><span>Qty</span><span>Amount</span></div>${sale.items.map(i => `<div class="receipt-line"><span>${escapeHtml(i.name)}<small>${Number(i.gstPercent || 0)}% GST</small></span><span>${i.qty}</span><span>${money(i.price * i.qty)}</span></div>`).join("")}</div><div class="receipt-totals"><div><span>Subtotal</span><b>${money(t.subtotal)}</b></div><div><span>GST</span><b>${money(t.gstTotal)}</b></div><div class="grand"><span>Grand total</span><b>${money(t.grandTotal)}</b></div></div><p class="receipt-thanks">Thank you for shopping with us!</p>`;
+  openModal("receiptModal");
+}
+$("printReceipt").addEventListener("click", () => window.print());
+document.querySelectorAll("[data-close]").forEach(b => b.addEventListener("click", () => closeModal(b.dataset.close)));
+function openModal(id) { $(id).classList.add("open"); $(id).setAttribute("aria-hidden", "false"); }
+function closeModal(id) { $(id).classList.remove("open"); $(id).setAttribute("aria-hidden", "true"); }
+document.querySelectorAll(".modal").forEach(m => m.addEventListener("click", e => { if (e.target === m) closeModal(m.id); }));
+
+$("productForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  const barcode = $("formBarcode").value.trim();
+  const product = { barcode, name: $("formName").value.trim(), price: Number($("formPrice").value), gstPercent: Number($("formGst").value), stock: Number($("formStock").value) };
+  if (!barcode || !product.name || product.price < 0 || product.stock < 0) return toast("Please enter valid product details.", "error");
+  try {
+    if (editingBarcode && editingBarcode !== barcode) await deleteDoc(doc(productsCol, editingBarcode));
+    await setDoc(doc(productsCol, barcode), product);
+    closeModal("productModal"); $("productForm").reset(); editingBarcode = null; toast("Product saved.", "success"); loadInventory();
+  } catch (err) { console.error(err); toast("Could not save product. Check Firestore rules.", "error"); }
+});
+$("addProductButton").addEventListener("click", () => {
+  editingBarcode = null; $("productForm").reset(); $("formGst").value = "0"; $("productModalTitle").textContent = "Add product"; openModal("productModal");
+});
+async function loadInventory() {
+  try {
+    const snap = await getDocs(query(productsCol, orderBy("name")));
+    products = snap.docs.map(d => ({ barcode: d.id, ...d.data() }));
+    renderInventory();
+  } catch (e) { console.error(e); $("inventoryRows").innerHTML = `<tr><td colspan="6">Unable to load inventory. Check Firestore rules.</td></tr>`; }
+}
+function renderInventory() {
+  const term = $("inventorySearch").value.trim().toLowerCase();
+  const list = products.filter(p => p.name.toLowerCase().includes(term) || p.barcode.toLowerCase().includes(term));
+  $("inventoryCount").textContent = `${list.length} products`;
+  $("inventoryRows").innerHTML = list.length ? list.map(p => `<tr><td class="mono">${escapeHtml(p.barcode)}</td><td><strong>${escapeHtml(p.name)}</strong></td><td>${money(p.price)}</td><td>${p.gstPercent || 0}%</td><td><span class="${Number(p.stock) <= 5 ? "stock-low" : "stock-ok"}">${p.stock}</span></td><td><button class="table-action" data-edit="${escapeAttr(p.barcode)}">Edit</button><button class="table-action danger-text" data-delete="${escapeAttr(p.barcode)}">Delete</button></td></tr>`).join("") : `<tr><td colspan="6" class="muted">No products found.</td></tr>`;
+}
+$("inventorySearch").addEventListener("input", renderInventory);
+$("inventoryRows").addEventListener("click", async e => {
+  const edit = e.target.closest("[data-edit]"); const del = e.target.closest("[data-delete]");
+  if (edit) {
+    const p = products.find(x => x.barcode === edit.dataset.edit); if (!p) return;
+    editingBarcode = p.barcode; $("formBarcode").value = p.barcode; $("formName").value = p.name; $("formPrice").value = p.price; $("formGst").value = p.gstPercent || 0; $("formStock").value = p.stock; $("productModalTitle").textContent = "Edit product"; openModal("productModal");
+  }
+  if (del) {
+    const p = products.find(x => x.barcode === del.dataset.delete); if (!p || !confirm(`Delete ${p.name}?`)) return;
+    try { await deleteDoc(doc(productsCol, p.barcode)); toast("Product deleted."); loadInventory(); } catch { toast("Could not delete product.", "error"); }
+  }
+});
+
+function startOfDay(d) { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+function startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
+function startOfYear(d, fy) { return fy ? new Date(d.getMonth() >= 3 ? d.getFullYear() : d.getFullYear() - 1, 3, 1) : new Date(d.getFullYear(), 0, 1); }
+async function querySales(start) {
+  const q = query(salesCol, where("createdAt", ">=", Timestamp.fromDate(start)), orderBy("createdAt", "desc"));
+  const snap = await getDocs(q);
+  return snap.docs.map(d => ({ id: d.id, ...d.data() }));
+}
+function sumSales(list) { return list.reduce((s, x) => s + Number(x.grandTotal || 0), 0); }
+function billCount(list) { return `${list.length} ${list.length === 1 ? "bill" : "bills"}`; }
+async function loadReports() {
+  try {
+    const now = new Date(), fy = $("financialYearToggle").checked;
+    const [today, month, annual] = await Promise.all([querySales(startOfDay(now)), querySales(startOfMonth(now)), querySales(startOfYear(now, fy))]);
+    $("todayRevenue").textContent = money(sumSales(today)); $("todayBills").textContent = billCount(today);
+    $("monthRevenue").textContent = money(sumSales(month)); $("monthBills").textContent = billCount(month);
+    $("yearRevenue").textContent = money(sumSales(annual)); $("yearBills").textContent = billCount(annual);
+    $("paymentPeriodLabel").textContent = fy ? "Financial year to date" : "Calendar year to date";
+    $("cashTotal").textContent = money(sumSales(annual.filter(x => x.paymentMode === "Cash")));
+    $("upiTotal").textContent = money(sumSales(annual.filter(x => x.paymentMode === "UPI")));
+    reportSales = annual;
+    const recent = await getDocs(query(salesCol, orderBy("createdAt", "desc"), limit(30)));
+    const rows = recent.docs.map(d => ({ id: d.id, ...d.data() }));
+    $("recentBills").innerHTML = rows.length ? rows.map(s => {
+      const date = s.createdAt?.toDate ? s.createdAt.toDate() : new Date();
+      const count = (s.items || []).reduce((n, i) => n + Number(i.qty || 0), 0);
+      return `<tr><td class="mono">${escapeHtml(s.id.slice(0, 10))}…</td><td>${date.toLocaleString("en-IN")}</td><td><span class="mode-chip">${escapeHtml(s.paymentMode)}</span></td><td>${count}</td><td><strong>${money(s.grandTotal)}</strong></td><td><button class="table-action" data-receipt="${escapeAttr(s.id)}">View / Reprint</button></td></tr>`;
+    }).join("") : `<tr><td colspan="6" class="muted">No sales recorded yet.</td></tr>`;
+    window._recentSales = rows;
+  } catch (e) { console.error(e); toast("Reports could not be loaded. Check Firestore rules and indexes.", "error"); }
+}
+$("recentBills").addEventListener("click", e => {
+  const b = e.target.closest("[data-receipt]"); if (!b) return;
+  const sale = (window._recentSales || []).find(s => s.id === b.dataset.receipt); if (sale) { currentReceipt = sale; showReceipt(sale); }
+});
+$("refreshReports").addEventListener("click", loadReports);
+$("financialYearToggle").addEventListener("change", loadReports);
+
+document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", () => {
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t === tab));
+  document.querySelectorAll(".view").forEach(v => v.classList.remove("active"));
+  $(`${tab.dataset.view}View`).classList.add("active");
+  if (tab.dataset.view === "inventory") loadInventory();
+  if (tab.dataset.view === "reports") loadReports();
+}));
+loadInventory();
