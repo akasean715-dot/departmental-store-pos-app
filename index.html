@@ -33,8 +33,10 @@
           <div id="searchResults" class="search-results"></div>
           <div class="scanner-box">
             <div class="scanner-heading"><div><strong>Camera scanner</strong><p class="muted">Use your phone's rear camera for best results</p></div><button id="cameraToggle" class="btn dark">Start Camera</button></div>
-            <div id="reader" class="reader"></div>
-            <p id="scannerStatus" class="hint">Camera is stopped.</p>
+            <div class="scanner-preview">
+              <div id="reader" class="reader" aria-label="Live barcode and QR code camera preview"></div>
+            </div>
+            <p id="scannerStatus" class="hint" role="status">Camera is stopped.</p>
           </div>
           <div class="quick-note"><span class="note-icon">↔</span><span>Open this same page on your phone and laptop to share one live counter cart.</span></div>
         </section>
