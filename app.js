@@ -17,7 +17,7 @@ const money = n => new Intl.NumberFormat("en-IN", { style: "currency", currency:
 const $ = id => document.getElementById(id);
 let cart = [], products = [], scanner = null, cameraRunning = false, lastScanAt = 0, scanCooldown = false;
 let editingBarcode = null, currentReceipt = null, reportSales = [];
-let activeMobileSessionId = null, mobileScanUnsubscribe = null, mobileSessionUnsubscribe = null;
+let activeMobileSessionId = null, mobileScanUnsubscribe = null, mobileSessionUnsubscribe = null, mobileScanPollTimer = null;
 const mobileProcessing = new Set();
 
 try { await enableIndexedDbPersistence(db); }
@@ -178,41 +178,81 @@ function playBeep() {
     console.warn("Scan confirmation sound could not play:", error);
   }
 }
+async function processMobileScanDocument(scanDoc) {
+  if (mobileProcessing.has(scanDoc.id)) return;
+  const scan = scanDoc.data();
+  if (scan.status !== "pending") return;
+  mobileProcessing.add(scanDoc.id);
+  try {
+    // Claim the scan first so realtime updates and the recovery poll cannot add it twice.
+    await updateDoc(scanDoc.ref, { status: "processing", receivedAt: Timestamp.now() });
+    $("mobilePairStatus").textContent = `Phone connected · Last barcode received: ${scan.barcode}`;
+    await addBarcode(scan.barcode);
+    await updateDoc(scanDoc.ref, { status: "processed", processedAt: Timestamp.now() });
+  } catch (error) {
+    console.error("Mobile scan could not be processed:", error);
+    try {
+      await updateDoc(scanDoc.ref, { status: "error", error: error.message || "Processing failed" });
+    } catch (writeError) {
+      console.error("Could not update mobile scan status:", writeError);
+    }
+  } finally {
+    mobileProcessing.delete(scanDoc.id);
+  }
+}
+
 function watchMobileScannerSession(sessionId) {
   if (mobileScanUnsubscribe) mobileScanUnsubscribe();
   if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
-  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+  if (mobileScanPollTimer) clearInterval(mobileScanPollTimer);
+  mobileScanUnsubscribe = null;
+  mobileSessionUnsubscribe = null;
+  mobileScanPollTimer = null;
   activeMobileSessionId = sessionId;
   localStorage.setItem("savroScannerSessionId", sessionId);
+
   const sessionRef = doc(scannerSessionsCol, sessionId);
   mobileSessionUnsubscribe = onSnapshot(sessionRef, sessionSnap => {
     const data = sessionSnap.data();
-    if (data?.active && data.connected) $("mobilePairStatus").textContent = "Phone paired · " + (data.pcOnline === false ? "PC offline — scans will sync when it reconnects" : "Ready to scan products");
-    else if (data?.active) $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing is saved on this device";
-    else $("mobilePairStatus").textContent = "This phone has been disconnected. Pair it again to continue.";
-  });
-  mobileScanUnsubscribe = onSnapshot(query(mobileScansCol, where("sessionId", "==", sessionId)), snapshot => {
-    snapshot.docChanges().forEach(change => {
-      const scanDoc = change.doc;
-      const scan = scanDoc.data();
-      if (scan.status !== "pending" || mobileProcessing.has(scanDoc.id)) return;
-      mobileProcessing.add(scanDoc.id);
-      (async () => {
-        try {
-          await updateDoc(scanDoc.ref, { status: "processing", receivedAt: Timestamp.now() });
-          $("mobilePairStatus").textContent = `Phone connected · Last barcode received: ${scan.barcode}`;
-          await addBarcode(scan.barcode);
-          await updateDoc(scanDoc.ref, { status: "processed", processedAt: Timestamp.now() });
-        } catch (error) {
-          console.error("Mobile scan could not be processed:", error);
-          try { await updateDoc(scanDoc.ref, { status: "error", error: error.message || "Processing failed" }); } catch {}
-        } finally { mobileProcessing.delete(scanDoc.id); }
-      })();
-    });
+    if (data?.active && data.connected) {
+      $("mobilePairStatus").textContent = "Phone paired · " +
+        (data.pcOnline === false ? "PC offline — scans will sync when it reconnects" : "Ready to scan products");
+    } else if (data?.active) {
+      $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing is saved on this device";
+    } else {
+      $("mobilePairStatus").textContent = "This phone has been disconnected. Pair it again to continue.";
+    }
   }, error => {
-    console.error("Mobile scanner listener failed:", error);
-    $("mobilePairStatus").textContent = "Connection error. Check Firestore rules and internet access.";
+    console.error("Mobile scanner session listener failed:", error);
+    $("mobilePairStatus").textContent = "Pairing status unavailable. Check Firestore rules and internet.";
   });
+
+  const scansQuery = query(mobileScansCol, where("sessionId", "==", sessionId));
+  const receivePendingScans = snapshot => {
+    snapshot.forEach(scanDoc => {
+      if (scanDoc.data().status === "pending") processMobileScanDocument(scanDoc);
+    });
+  };
+
+  // Realtime listener is the primary path: scans appear as soon as Firestore receives them.
+  mobileScanUnsubscribe = onSnapshot(scansQuery, receivePendingScans, error => {
+    console.error("Mobile scanner listener failed:", error);
+    $("mobilePairStatus").textContent = "Scan sync error. Check Firestore rules and internet access.";
+  });
+
+  // Recovery check: catches any pending scan if the browser briefly suspended the realtime listener.
+  // This does not replace realtime delivery; it is only a safety net.
+  const recoverPendingScans = async () => {
+    if (!navigator.onLine || activeMobileSessionId !== sessionId) return;
+    try {
+      const pendingSnapshot = await getDocs(scansQuery);
+      receivePendingScans(pendingSnapshot);
+    } catch (error) {
+      console.warn("Mobile scan recovery check failed:", error);
+    }
+  };
+  recoverPendingScans();
+  mobileScanPollTimer = setInterval(recoverPendingScans, 1200);
 }
 
 async function connectMobileScanner() {
@@ -298,7 +338,8 @@ document.addEventListener("visibilitychange", () => {
 async function disconnectMobileScanner() {
   if (mobileScanUnsubscribe) mobileScanUnsubscribe();
   if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
-  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+  if (mobileScanPollTimer) clearInterval(mobileScanPollTimer);
+  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null; mobileScanPollTimer = null;
   if (activeMobileSessionId) {
     try { await updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { active: false, endedAt: Timestamp.now() }); } catch (error) { console.warn(error); }
   }
