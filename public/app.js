@@ -37,7 +37,7 @@ function renderCart() {
   $("cartItemCount").textContent = cart.reduce((sum, item) => sum + Number(item.qty || 0), 0);
   if (!cart.length) host.innerHTML = `<div class="empty-state"><div class="empty-icon">🛒</div><strong>Your cart is empty</strong><p>Scan or search for a product to begin.</p></div>`;
   else host.innerHTML = cart.map(item => `<div class="cart-item" data-barcode="${escapeAttr(item.barcode)}">
-    <div class="cart-product"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.barcode)} · ${Number(item.gstPercent || 0)}% GST</small></div>
+    <div class="cart-product"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.barcode)} · ${money(item.price)} each · ${Number(item.gstPercent || 0)}% GST</small></div>
     <div class="qty-control"><button data-qty="-1" aria-label="Decrease quantity">−</button><strong>${item.qty}</strong><button data-qty="1" aria-label="Increase quantity">+</button></div>
     <div class="line-price">${money(item.price * item.qty)}</div><button class="remove-item" data-remove aria-label="Remove item">×</button></div>`).join("");
   const t = totals();
@@ -60,26 +60,69 @@ window.addEventListener("offline", () => setConnection(false, "Offline"));
 async function addBarcode(code) {
   const barcode = String(code || "").trim();
   if (!barcode) return;
+
   try {
-    const snap = await getDoc(doc(productsCol, barcode));
-    if (!snap.exists()) {
-      $("formBarcode").value = barcode; $("formName").value = ""; $("formPrice").value = "";
-      $("formGst").value = "0"; $("formStock").value = "1"; editingBarcode = null;
-      $("productModalTitle").textContent = "Add scanned product"; openModal("productModal");
-      toast("Barcode not found. Add it as a new product."); return;
+    const productRef = doc(productsCol, barcode);
+    const productSnap = await getDoc(productRef);
+
+    if (!productSnap.exists()) {
+      $("formBarcode").value = barcode;
+      $("formName").value = "";
+      $("formPrice").value = "";
+      $("formGst").value = "0";
+      $("formStock").value = "1";
+      editingBarcode = null;
+      $("productModalTitle").textContent = "Add scanned product";
+      openModal("productModal");
+      toast("Barcode not found. Add it as a new product.");
+      return;
     }
-    const p = snap.data();
-    if (Number(p.stock) <= 0) { toast(`${p.name} is out of stock.`, "error"); return; }
+
+    // Read the latest saved product and cart together. The saved catalogue price
+    // is always used, including when this barcode is already in the cart.
     await runTransaction(db, async tx => {
-      const fresh = await tx.get(cartRef);
-      const items = fresh.exists() ? (fresh.data().items || []) : [];
-      const idx = items.findIndex(x => x.barcode === barcode);
-      if (idx >= 0) items[idx] = { ...items[idx], qty: Number(items[idx].qty) + 1 };
-      else items.push({ barcode, name: p.name, price: Number(p.price), gstPercent: Number(p.gstPercent || 0), qty: 1 });
+      const [freshProduct, freshCart] = await Promise.all([
+        tx.get(productRef),
+        tx.get(cartRef)
+      ]);
+
+      if (!freshProduct.exists()) throw new Error("This product was removed. Add it to inventory first.");
+
+      const p = freshProduct.data();
+      const items = freshCart.exists() ? (freshCart.data().items || []) : [];
+      const idx = items.findIndex(item => item.barcode === barcode);
+      const currentQty = idx >= 0 ? Number(items[idx].qty || 0) : 0;
+      const stock = Number(p.stock || 0);
+
+      if (stock <= currentQty) {
+        throw new Error(stock <= 0
+          ? `${p.name} is out of stock.`
+          : `Only ${stock} unit(s) of ${p.name} are available.`);
+      }
+
+      // Refresh name, selling price and GST from the saved product record
+      // every time the same barcode is scanned.
+      const cartItem = {
+        barcode,
+        name: p.name,
+        price: Number(p.price),
+        gstPercent: Number(p.gstPercent || 0),
+        qty: currentQty + 1
+      };
+
+      if (idx >= 0) items[idx] = cartItem;
+      else items.push(cartItem);
+
       tx.set(cartRef, { items, updatedAt: Timestamp.now() });
     });
-    highlightScan(); playBeep(); toast(`${p.name} added to bill.`, "success");
-  } catch (e) { console.error(e); toast("Could not add product. Check your connection and Firestore rules.", "error"); }
+
+    highlightScan();
+    playBeep();
+    toast("Product added using its saved selling price.", "success");
+  } catch (e) {
+    console.error(e);
+    toast(e.message || "Could not add product. Check your connection and Firestore rules.", "error");
+  }
 }
 function highlightScan() {
   $("reader").classList.add("scan-success"); setTimeout(() => $("reader").classList.remove("scan-success"), 450);
