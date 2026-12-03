@@ -38,9 +38,10 @@ async function validateSession() {
       return;
     }
     await updateDoc(sessionRef, { connected: true, connectedAt: Timestamp.now() });
-    const pcFresh = snap.data().pcLastSeenAt?.toDate && (Date.now() - snap.data().pcLastSeenAt.toDate().getTime() < 65000);
+    const pcFresh = snap.data().pcLastSeenAt?.toDate && (Date.now() - snap.data().pcLastSeenAt.toDate().getTime() < 120000);
     setStatus(pcFresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will wait for reconnection.", pcFresh);
     $("mobileStartButton").disabled = false;
+    sessionUnsubscribe?.();
     sessionUnsubscribe = onSnapshot(sessionRef, fresh => {
       const data = fresh.data();
       if (!fresh.exists() || !data?.active || (data.expiresAt?.toDate?.() || new Date(0)) < new Date()) {
@@ -48,7 +49,7 @@ async function validateSession() {
         setStatus("PC disconnected this scanner. Scan a new pairing QR code.");
         $("mobileStartButton").disabled = true;
        } else {
-        const fresh = data?.pcLastSeenAt?.toDate && (Date.now() - data.pcLastSeenAt.toDate().getTime() < 65000);
+        const fresh = data?.pcLastSeenAt?.toDate && (Date.now() - data.pcLastSeenAt.toDate().getTime() < 120000);
         setStatus(fresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will sync when it reconnects.", !!fresh);
       }
     });
@@ -67,7 +68,7 @@ async function sendBarcode(rawCode) {
   $("mobileLastScan").textContent = barcode;
   $("mobileScanFeedback").textContent = "Sending barcode to PC…";
   try {
-    await addDoc(scansCol, { sessionId, barcode, source: "mobile-camera", status: "pending", createdAt: Timestamp.now() });
+    await addDoc(scansCol, { sessionId, barcode, status: "pending", createdAt: Timestamp.now() });
     $("mobileScanFeedback").textContent = "Sent to PC checkout ✓";
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -81,48 +82,16 @@ async function sendBarcode(rawCode) {
     toast("Barcode could not be sent to the PC.");
   }
 }
-function isValidRetailCameraRead(decoded, decodedResult) {
-  const code = String(decoded || "").trim();
-  if (!code) return false;
-  const formatName = decodedResult?.result?.format?.formatName || "";
-  const digits = code.replace(/\\s+/g, "");
-  const checkDigitValid = (length, weights) => {
-    if (!new RegExp(`^\\\\d{${length}}$`).test(digits)) return false;
-    const body = digits.slice(0, -1).split("").map(Number);
-    const sum = body.reduce((total, digit, index) => total + digit * weights[index % weights.length], 0);
-    return (10 - (sum % 10)) % 10 === Number(digits.slice(-1));
-  };
-  if (formatName === "EAN_13") return checkDigitValid(13, [1, 3]);
-  if (formatName === "EAN_8") return checkDigitValid(8, [3, 1]);
-  if (formatName === "UPC_A") return checkDigitValid(12, [3, 1]);
-  return true;
-}
-
 async function startCamera() {
   try {
     if (!window.Html5Qrcode) throw new Error("Camera scanner library did not load. Refresh this page.");
-    const retailFormats = [
-      Html5QrcodeSupportedFormats.EAN_13,
-      Html5QrcodeSupportedFormats.EAN_8,
-      Html5QrcodeSupportedFormats.UPC_A,
-      Html5QrcodeSupportedFormats.UPC_E,
-      Html5QrcodeSupportedFormats.CODE_128,
-      Html5QrcodeSupportedFormats.CODE_39,
-      Html5QrcodeSupportedFormats.ITF
-    ];
-    scanner = scanner || new Html5Qrcode("mobileReader", { formatsToSupport: retailFormats, verbose: false });
+    scanner = scanner || new Html5Qrcode("mobileReader");
     const cameras = await Html5Qrcode.getCameras();
     if (!cameras.length) throw new Error("No camera was found on this phone.");
     const rear = cameras.find(c => /back|rear|environment/i.test(c.label));
     await scanner.start(rear?.id || cameras[cameras.length - 1].id,
       { fps: 12, qrbox: { width: 280, height: 140 }, aspectRatio: 1.6 },
-      (decoded, decodedResult) => {
-        if (!isValidRetailCameraRead(decoded, decodedResult)) {
-          $("mobileScanFeedback").textContent = "Barcode read unclear. Hold steady and align one barcode inside the frame.";
-          return;
-        }
-        sendBarcode(decoded);
-      }, () => {});
+      decoded => sendBarcode(decoded), () => {});
     cameraRunning = true;
     $("mobileStartButton").disabled = true;
     $("mobileStopButton").disabled = false;
@@ -143,6 +112,10 @@ $("mobileStartButton").addEventListener("click", startCamera);
 $("mobileStopButton").addEventListener("click", stopCamera);
 window.addEventListener("pagehide", () => { if (cameraRunning) scanner?.stop().catch(() => {}); sessionUnsubscribe?.(); });
 window.addEventListener("online", () => { if (sessionId) validateSession(); });
+window.addEventListener("pageshow", () => { if (sessionId) validateSession(); });
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && sessionId) validateSession();
+});
 window.addEventListener("beforeinstallprompt", event => { event.preventDefault(); window.deferredInstallPrompt = event; const button = document.getElementById("installAppButton"); if (button) button.hidden = false; });
 window.addEventListener("appinstalled", () => { const button = document.getElementById("installAppButton"); if (button) button.hidden = true; toast("SAVRO Scanner installed successfully."); });
 if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker registration failed:", err)));
