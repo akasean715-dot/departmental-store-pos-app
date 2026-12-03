@@ -1,18 +1,15 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // DEVELOPMENT ONLY: these open rules allow anyone with the project config
-    // to read/write your store. Do NOT deploy them for a real shop.
-    // Before going live, enable Firebase Authentication and restrict access
-    // to authenticated staff / your store's authorized users.
-    match /products/{barcode} {
-      allow read, write: if true;
-    }
-    match /active_cart/{cartId} {
-      allow read, write: if cartId == "current_counter";
-    }
-    match /sales/{saleId} {
-      allow read, write: if true;
-    }
+    // DEVELOPMENT ONLY: these rules are open for the current demo.
+    // Before using this POS with real store data, enable Firebase Authentication
+    // and restrict all collections to authorized staff.
+    match /products/{barcode} { allow read, write: if true; }
+    match /active_cart/{cartId} { allow read, write: if cartId == "current_counter"; }
+    match /sales/{saleId} { allow read, write: if true; }
+    // Pairing IDs are random bearer tokens embedded in the QR code.
+    // These public development rules are NOT suitable for a live shop.
+    match /scanner_sessions/{sessionId} { allow read, write: if true; }
+    match /mobile_scans/{scanId} { allow read, write: if true; }
   }
 }

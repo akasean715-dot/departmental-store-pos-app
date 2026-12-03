@@ -10,11 +10,15 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const productsCol = collection(db, "products");
 const salesCol = collection(db, "sales");
+const mobileScansCol = collection(db, "mobile_scans");
+const scannerSessionsCol = collection(db, "scanner_sessions");
 const cartRef = doc(db, "active_cart", "current_counter");
 const money = n => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n || 0));
 const $ = id => document.getElementById(id);
 let cart = [], products = [], scanner = null, cameraRunning = false, lastScanAt = 0, scanCooldown = false;
 let editingBarcode = null, currentReceipt = null, reportSales = [];
+let activeMobileSessionId = null, mobileScanUnsubscribe = null, mobileSessionUnsubscribe = null;
+const mobileProcessing = new Set();
 
 try { await enableIndexedDbPersistence(db); }
 catch (e) { console.warn("Offline persistence unavailable (often because another tab is open):", e.code || e); }
@@ -128,8 +132,100 @@ function highlightScan() {
   $("reader").classList.add("scan-success"); setTimeout(() => $("reader").classList.remove("scan-success"), 450);
 }
 function playBeep() {
-  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = 1.0; osc.start(); osc.stop(ctx.currentTime + .35); osc.onended = () => ctx.close(); } catch {}
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    // Louder confirmation tone; the device/browser volume still controls the maximum.
+    gain.gain.setValueAtTime(0.32, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.23);
+    osc.onended = () => ctx.close();
+  } catch (error) {
+    console.warn("Scan confirmation sound could not play:", error);
+  }
 }
+async function connectMobileScanner() {
+  try {
+    if (!window.QRCode) throw new Error("QR code generator did not load. Check your internet connection.");
+    if (mobileScanUnsubscribe) mobileScanUnsubscribe();
+    if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
+    mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+    if (activeMobileSessionId) {
+      try { await updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { active: false }); } catch {}
+    }
+    const sessionId = crypto.randomUUID().replace(/-/g, "");
+    const expiresAt = new Date(Date.now() + 12 * 60 * 60 * 1000);
+    await setDoc(doc(scannerSessionsCol, sessionId), {
+      active: true,
+      createdAt: Timestamp.now(),
+      expiresAt: Timestamp.fromDate(expiresAt)
+    });
+    activeMobileSessionId = sessionId;
+    mobileSessionUnsubscribe = onSnapshot(doc(scannerSessionsCol, sessionId), sessionSnap => {
+      const data = sessionSnap.data();
+      if (data?.active && data.connected) $("mobilePairStatus").textContent = "Phone connected · Ready to scan products";
+      else if (data?.active) $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing expires in 12 hours";
+    });
+    const scannerUrl = new URL("mobile-scanner.html", window.location.href);
+    scannerUrl.searchParams.set("session", sessionId);
+    $("mobilePairQr").innerHTML = "";
+    new QRCode($("mobilePairQr"), { text: scannerUrl.href, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+    $("mobilePairUrl").textContent = scannerUrl.href;
+    $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing expires in 12 hours";
+    openModal("mobilePairModal");
+
+    mobileScanUnsubscribe = onSnapshot(query(mobileScansCol, where("sessionId", "==", sessionId)), snapshot => {
+      snapshot.docChanges().forEach(change => {
+        const scanDoc = change.doc;
+        const scan = scanDoc.data();
+        if (scan.status !== "pending" || mobileProcessing.has(scanDoc.id)) return;
+        mobileProcessing.add(scanDoc.id);
+        (async () => {
+          try {
+            await updateDoc(scanDoc.ref, { status: "processing", receivedAt: Timestamp.now() });
+            $("mobilePairStatus").textContent = `Phone connected · Last barcode received: ${scan.barcode}`;
+            await addBarcode(scan.barcode);
+            await updateDoc(scanDoc.ref, { status: "processed", processedAt: Timestamp.now() });
+          } catch (error) {
+            console.error("Mobile scan could not be processed:", error);
+            try { await updateDoc(scanDoc.ref, { status: "error", error: error.message || "Processing failed" }); } catch {}
+          } finally { mobileProcessing.delete(scanDoc.id); }
+        })();
+      });
+    }, error => {
+      console.error("Mobile scanner listener failed:", error);
+      $("mobilePairStatus").textContent = "Connection error. Check Firestore rules and internet access.";
+    });
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Could not connect mobile scanner.", "error");
+  }
+}
+async function disconnectMobileScanner() {
+  if (mobileScanUnsubscribe) mobileScanUnsubscribe();
+  if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
+  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+  if (activeMobileSessionId) {
+    try { await updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { active: false, endedAt: Timestamp.now() }); } catch (error) { console.warn(error); }
+  }
+  activeMobileSessionId = null;
+  $("mobilePairStatus").textContent = "Mobile scanner disconnected.";
+  toast("Mobile scanner disconnected.");
+}
+$("connectMobileButton").addEventListener("click", connectMobileScanner);
+$("disconnectMobileButton").addEventListener("click", disconnectMobileScanner);
+$("copyMobileLink").addEventListener("click", async () => {
+  const link = $("mobilePairUrl").textContent;
+  try { await navigator.clipboard.writeText(link); toast("Mobile scanner link copied.", "success"); }
+  catch { toast("Could not copy link. Scan the QR code instead.", "error"); }
+});
+
 async function startCamera() {
   if (!window.Html5Qrcode) { toast("Scanner library did not load. Check your internet connection.", "error"); return; }
   try {

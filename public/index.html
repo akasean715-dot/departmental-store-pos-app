@@ -10,6 +10,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
 </head>
 <body>
   <header class="topbar">
@@ -33,6 +34,7 @@
           <div id="searchResults" class="search-results"></div>
           <div class="scanner-box">
             <div class="scanner-heading"><div><strong>Camera scanner</strong><p class="muted">Use your phone's rear camera for best results</p></div><button id="cameraToggle" class="btn dark">Start Camera</button></div>
+            <div class="mobile-pair-row"><div><strong>Use your phone as a wireless scanner</strong><p class="muted">Connect your phone to this checkout counter.</p></div><button id="connectMobileButton" class="btn primary">Connect mobile</button></div>
             <div id="reader" class="reader"></div>
             <p id="scannerStatus" class="hint">Camera is stopped.</p>
           </div>
@@ -73,6 +75,8 @@
       <section class="panel recent-panel"><div class="panel-head"><div><h2>Recent bills</h2><p class="muted">Latest completed transactions</p></div></div><div class="table-wrap"><table><thead><tr><th>Bill ID</th><th>Time</th><th>Payment</th><th>Items</th><th>Grand total</th><th>Receipt</th></tr></thead><tbody id="recentBills"><tr><td colspan="6" class="muted">Loading…</td></tr></tbody></table></div></section>
     </section>
   </main>
+
+  <div id="mobilePairModal" class="modal" aria-hidden="true"><div class="modal-card compact mobile-pair-card"><div class="modal-head"><div><p class="eyebrow">WIRELESS BARCODE SCANNER</p><h2>Connect your phone</h2></div><button class="icon-button" data-close="mobilePairModal" aria-label="Close">×</button></div><p class="muted">Open your phone camera scanner and scan this QR code. Keep this window open while pairing.</p><div id="mobilePairQr" class="pair-qr"></div><p id="mobilePairStatus" class="pair-status">Preparing secure pairing code…</p><div class="pair-url-row"><span id="mobilePairUrl"></span><button id="copyMobileLink" class="btn subtle small">Copy link</button></div><div class="modal-actions"><button id="disconnectMobileButton" class="btn subtle">Disconnect phone</button><button class="btn primary" data-close="mobilePairModal">Done</button></div></div></div>
 
   <div id="productModal" class="modal" aria-hidden="true"><div class="modal-card"><div class="modal-head"><div><p class="eyebrow">PRODUCT DETAILS</p><h2 id="productModalTitle">Add product</h2></div><button class="icon-button" data-close="productModal" aria-label="Close">×</button></div>
     <form id="productForm"><label>Barcode / QR string<input id="formBarcode" required maxlength="180" placeholder="Scan code or enter manually"></label><label>Product name<input id="formName" required maxlength="120" placeholder="e.g. Rice 5kg"></label><div class="form-grid"><label>Selling price (₹)<input id="formPrice" type="number" min="0" step="0.01" required></label><label>GST (%)<select id="formGst"><option>0</option><option>5</option><option>12</option><option>18</option><option>28</option></select></label></div><label>Stock quantity<input id="formStock" type="number" min="0" step="1" required></label><div class="modal-actions"><button type="button" class="btn subtle" data-close="productModal">Cancel</button><button type="submit" class="btn primary">Save product</button></div></form>

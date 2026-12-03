@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172554">
+  <title>Mobile Barcode Scanner · Department Store</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body class="mobile-scanner-page">
+  <header class="topbar"><div class="brand"><div class="brand-mark">DS</div><div><strong>Department Store</strong><small>MOBILE SCANNER</small></div></div><div class="connection"><span id="mobileConnectionDot"></span><span id="mobileConnectionText">Connecting…</span></div></header>
+  <main class="mobile-scanner-main">
+    <section class="mobile-scanner-card">
+      <p class="eyebrow">WIRELESS CHECKOUT</p>
+      <h1>Barcode Scanner</h1>
+      <p class="muted">Your phone is paired with the PC checkout. Scan product barcodes and they will appear in the PC cart.</p>
+      <div class="mobile-session-status" id="mobileSessionStatus">Checking pairing…</div>
+      <div id="mobileReader" class="mobile-reader"></div>
+      <div class="mobile-scan-actions"><button id="mobileStartButton" class="btn primary" disabled>Start camera</button><button id="mobileStopButton" class="btn subtle" disabled>Stop</button></div>
+      <div class="mobile-last-scan"><span>Last scanned</span><strong id="mobileLastScan">Nothing scanned yet</strong><small id="mobileScanFeedback">Waiting for camera permission.</small></div>
+      <p class="mobile-help">Allow camera access when asked. Use the rear camera and keep the barcode inside the scanning frame. Keep the PC checkout page open.</p>
+    </section>
+  </main>
+  <div id="mobileToast" class="toast" role="status"></div>
+  <script type="module" src="mobile-scanner.js"></script>
+</body>
+</html>
