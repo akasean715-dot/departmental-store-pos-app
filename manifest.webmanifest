@@ -1,0 +1,32 @@
+{
+  "id": "./mobile-scanner.html",
+  "name": "SAVRO Scanner",
+  "short_name": "SAVRO Scanner",
+  "description": "Mobile barcode scanner for SAVRO Department Store POS",
+  "start_url": "./mobile-scanner.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#ffffff",
+  "theme_color": "#172554",
+  "icons": [
+    {
+      "src": "icons/savro-scanner-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/savro-scanner-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icons/savro-scanner-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

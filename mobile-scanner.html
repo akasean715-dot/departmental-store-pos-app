@@ -4,7 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#172554">
-  <title>Mobile Barcode Scanner · Department Store</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="SAVRO Scanner">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/savro-scanner-192.png">
+  <link rel="apple-touch-icon" href="icons/savro-scanner-192.png">
+  <title>SAVRO Scanner · Mobile Barcode Scanner</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -12,12 +18,13 @@
   <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 </head>
 <body class="mobile-scanner-page">
-  <header class="topbar"><div class="brand"><div class="brand-mark">DS</div><div><strong>Department Store</strong><small>MOBILE SCANNER</small></div></div><div class="connection"><span id="mobileConnectionDot"></span><span id="mobileConnectionText">Connecting…</span></div></header>
+  <header class="topbar"><div class="brand"><div class="brand-mark">S</div><div><strong>SAVRO Scanner</strong><small>SMART BARCODE SCANNER</small></div></div><div class="connection"><span id="mobileConnectionDot"></span><span id="mobileConnectionText">Connecting…</span></div></header>
   <main class="mobile-scanner-main">
     <section class="mobile-scanner-card">
       <p class="eyebrow">WIRELESS CHECKOUT</p>
       <h1>Barcode Scanner</h1>
-      <p class="muted">Your phone is paired with the PC checkout. Scan product barcodes and they will appear in the PC cart.</p>
+      <button id="installAppButton" class="btn subtle" type="button" style="width:100%;margin:12px 0">Install SAVRO Scanner</button>
+      <p class="muted">Scan product barcodes and send them to your paired SAVRO checkout counter.</p>
       <div class="mobile-session-status" id="mobileSessionStatus">Checking pairing…</div>
       <div id="mobileReader" class="mobile-reader"></div>
       <div class="mobile-scan-actions"><button id="mobileStartButton" class="btn primary" disabled>Start camera</button><button id="mobileStopButton" class="btn subtle" disabled>Stop</button></div>

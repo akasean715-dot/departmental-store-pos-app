@@ -10,11 +10,15 @@ const app = initializeApp(firebaseConfig);
 const db = getFirestore(app);
 const productsCol = collection(db, "products");
 const salesCol = collection(db, "sales");
+const mobileScansCol = collection(db, "mobile_scans");
+const scannerSessionsCol = collection(db, "scanner_sessions");
 const cartRef = doc(db, "active_cart", "current_counter");
 const money = n => new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(n || 0));
 const $ = id => document.getElementById(id);
 let cart = [], products = [], scanner = null, cameraRunning = false, lastScanAt = 0, scanCooldown = false;
 let editingBarcode = null, currentReceipt = null, reportSales = [];
+let activeMobileSessionId = null, mobileScanUnsubscribe = null, mobileSessionUnsubscribe = null;
+const mobileProcessing = new Set();
 
 try { await enableIndexedDbPersistence(db); }
 catch (e) { console.warn("Offline persistence unavailable (often because another tab is open):", e.code || e); }
@@ -124,12 +128,170 @@ async function addBarcode(code) {
     toast(e.message || "Could not add product. Check your connection and Firestore rules.", "error");
   }
 }
+// USB/Bluetooth barcode scanners usually behave like a keyboard and finish with Enter.
+// Capture fast scanner bursts anywhere on the billing page without requiring a focused input.
+let hardwareBarcodeBuffer = "", hardwareLastKeyAt = 0;
+document.addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    const now = Date.now();
+    const code = hardwareBarcodeBuffer;
+    const fastBurst = code.length >= 4 && now - hardwareLastKeyAt < 120;
+    hardwareBarcodeBuffer = "";
+    if (fastBurst) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const target = event.target;
+      if (target && (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) && target.value.endsWith(code)) {
+        target.value = target.value.slice(0, -code.length);
+      }
+      addBarcode(code);
+    }
+    return;
+  }
+  if (event.key.length !== 1 || event.ctrlKey || event.altKey || event.metaKey) return;
+  const now = Date.now();
+  if (now - hardwareLastKeyAt > 100) hardwareBarcodeBuffer = "";
+  hardwareBarcodeBuffer += event.key;
+  hardwareLastKeyAt = now;
+  if (hardwareBarcodeBuffer.length > 100) hardwareBarcodeBuffer = "";
+}, true);
+
 function highlightScan() {
   $("reader").classList.add("scan-success"); setTimeout(() => $("reader").classList.remove("scan-success"), 450);
 }
 function playBeep() {
-  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = .07; osc.start(); osc.stop(ctx.currentTime + .11); osc.onended = () => ctx.close(); } catch {}
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.type = "sine";
+    osc.frequency.value = 880;
+    // Louder confirmation tone; the device/browser volume still controls the maximum.
+    gain.gain.setValueAtTime(0.32, ctx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.23);
+    osc.onended = () => ctx.close();
+  } catch (error) {
+    console.warn("Scan confirmation sound could not play:", error);
+  }
 }
+function watchMobileScannerSession(sessionId) {
+  if (mobileScanUnsubscribe) mobileScanUnsubscribe();
+  if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
+  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+  activeMobileSessionId = sessionId;
+  localStorage.setItem("savroScannerSessionId", sessionId);
+  const sessionRef = doc(scannerSessionsCol, sessionId);
+  mobileSessionUnsubscribe = onSnapshot(sessionRef, sessionSnap => {
+    const data = sessionSnap.data();
+    if (data?.active && data.connected) $("mobilePairStatus").textContent = "Phone paired · " + (data.pcOnline === false ? "PC offline — scans will sync when it reconnects" : "Ready to scan products");
+    else if (data?.active) $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing is saved on this device";
+    else $("mobilePairStatus").textContent = "This phone has been disconnected. Pair it again to continue.";
+  });
+  mobileScanUnsubscribe = onSnapshot(query(mobileScansCol, where("sessionId", "==", sessionId)), snapshot => {
+    snapshot.docChanges().forEach(change => {
+      const scanDoc = change.doc;
+      const scan = scanDoc.data();
+      if (scan.status !== "pending" || mobileProcessing.has(scanDoc.id)) return;
+      mobileProcessing.add(scanDoc.id);
+      (async () => {
+        try {
+          await updateDoc(scanDoc.ref, { status: "processing", receivedAt: Timestamp.now() });
+          $("mobilePairStatus").textContent = `Phone connected · Last barcode received: ${scan.barcode}`;
+          await addBarcode(scan.barcode);
+          await updateDoc(scanDoc.ref, { status: "processed", processedAt: Timestamp.now() });
+        } catch (error) {
+          console.error("Mobile scan could not be processed:", error);
+          try { await updateDoc(scanDoc.ref, { status: "error", error: error.message || "Processing failed" }); } catch {}
+        } finally { mobileProcessing.delete(scanDoc.id); }
+      })();
+    });
+  }, error => {
+    console.error("Mobile scanner listener failed:", error);
+    $("mobilePairStatus").textContent = "Connection error. Check Firestore rules and internet access.";
+  });
+}
+
+async function connectMobileScanner() {
+  try {
+    if (!window.QRCode) throw new Error("QR code generator did not load. Check your internet connection.");
+    let sessionId = localStorage.getItem("savroScannerSessionId");
+    let existing = null;
+    if (sessionId) {
+      try { existing = await getDoc(doc(scannerSessionsCol, sessionId)); } catch {}
+    }
+    if (!existing?.exists() || !existing.data()?.active || (existing.data()?.expiresAt?.toDate?.() || new Date(0)) < new Date()) {
+      sessionId = crypto.randomUUID().replace(/-/g, "");
+      const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
+      await setDoc(doc(scannerSessionsCol, sessionId), {
+        active: true, connected: false, pcOnline: true,
+        createdAt: Timestamp.now(), pcLastSeenAt: Timestamp.now(),
+        expiresAt: Timestamp.fromDate(expiresAt)
+      });
+      localStorage.setItem("savroScannerSessionId", sessionId);
+    } else {
+      await updateDoc(doc(scannerSessionsCol, sessionId), { active: true, pcOnline: true, pcLastSeenAt: Timestamp.now() });
+    }
+    watchMobileScannerSession(sessionId);
+    const scannerUrl = new URL("mobile-scanner.html", window.location.href);
+    scannerUrl.searchParams.set("session", sessionId);
+    $("mobilePairQr").innerHTML = "";
+    new QRCode($("mobilePairQr"), { text: scannerUrl.href, width: 220, height: 220, correctLevel: QRCode.CorrectLevel.M });
+    $("mobilePairUrl").textContent = scannerUrl.href;
+    $("mobilePairStatus").textContent = existing?.exists() ? "Saved phone pairing restored. Scan this QR only to pair another phone." : "Scan once with your phone, then install SAVRO Scanner.";
+    openModal("mobilePairModal");
+  } catch (error) {
+    console.error(error);
+    toast(error.message || "Could not connect mobile scanner.", "error");
+  }
+}
+
+async function restoreMobileScanner() {
+  const sessionId = localStorage.getItem("savroScannerSessionId");
+  if (!sessionId) return;
+  try {
+    const snap = await getDoc(doc(scannerSessionsCol, sessionId));
+    if (!snap.exists() || !snap.data()?.active || (snap.data()?.expiresAt?.toDate?.() || new Date(0)) < new Date()) {
+      localStorage.removeItem("savroScannerSessionId");
+      return;
+    }
+    await updateDoc(doc(scannerSessionsCol, sessionId), { pcOnline: true, pcLastSeenAt: Timestamp.now() });
+    watchMobileScannerSession(sessionId);
+  } catch (error) { console.warn("Saved mobile scanner pairing could not be restored:", error); }
+}
+
+// A lightweight heartbeat lets the phone show when this checkout page is not open.
+const pcHeartbeat = setInterval(() => {
+  if (activeMobileSessionId && navigator.onLine) updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { pcOnline: true, pcLastSeenAt: Timestamp.now() }).catch(() => {});
+}, 20000);
+window.addEventListener("pagehide", () => {
+  if (activeMobileSessionId) updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { pcOnline: false, pcLastSeenAt: Timestamp.now() }).catch(() => {});
+  clearInterval(pcHeartbeat);
+});
+
+async function disconnectMobileScanner() {
+  if (mobileScanUnsubscribe) mobileScanUnsubscribe();
+  if (mobileSessionUnsubscribe) mobileSessionUnsubscribe();
+  mobileScanUnsubscribe = null; mobileSessionUnsubscribe = null;
+  if (activeMobileSessionId) {
+    try { await updateDoc(doc(scannerSessionsCol, activeMobileSessionId), { active: false, endedAt: Timestamp.now() }); } catch (error) { console.warn(error); }
+  }
+  activeMobileSessionId = null;
+  localStorage.removeItem("savroScannerSessionId");
+  $("mobilePairStatus").textContent = "Mobile scanner disconnected.";
+  toast("Mobile scanner disconnected.");
+}
+$("connectMobileButton").addEventListener("click", connectMobileScanner);
+$("disconnectMobileButton").addEventListener("click", disconnectMobileScanner);
+$("copyMobileLink").addEventListener("click", async () => {
+  const link = $("mobilePairUrl").textContent;
+  try { await navigator.clipboard.writeText(link); toast("Mobile scanner link copied.", "success"); }
+  catch { toast("Could not copy link. Scan the QR code instead.", "error"); }
+});
+
 async function startCamera() {
   if (!window.Html5Qrcode) { toast("Scanner library did not load. Check your internet connection.", "error"); return; }
   try {
@@ -307,3 +469,4 @@ document.querySelectorAll(".tab").forEach(tab => tab.addEventListener("click", (
   if (tab.dataset.view === "reports") loadReports();
 }));
 loadInventory();
+restoreMobileScanner();

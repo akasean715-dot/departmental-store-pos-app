@@ -8,7 +8,8 @@ const sessionsCol = collection(db, "scanner_sessions");
 const scansCol = collection(db, "mobile_scans");
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
-const sessionId = params.get("session");
+const sessionId = params.get("session") || localStorage.getItem("savroScannerSessionId");
+if (params.get("session")) localStorage.setItem("savroScannerSessionId", params.get("session"));
 let scanner = null, cameraRunning = false, lastCode = "", lastAt = 0, sessionUnsubscribe = null;
 
 function setStatus(message, connected = false) {
@@ -32,11 +33,13 @@ async function validateSession() {
     const sessionRef = doc(sessionsCol, sessionId);
     const snap = await getDoc(sessionRef);
     if (!snap.exists() || !snap.data().active || (snap.data().expiresAt?.toDate?.() || new Date(0)) < new Date()) {
+      localStorage.removeItem("savroScannerSessionId");
       setStatus("This pairing code has expired or was disconnected. Generate a new QR code on the PC.");
       return;
     }
     await updateDoc(sessionRef, { connected: true, connectedAt: Timestamp.now() });
-    setStatus("Connected to PC checkout. Ready to scan.", true);
+    const pcFresh = snap.data().pcLastSeenAt?.toDate && (Date.now() - snap.data().pcLastSeenAt.toDate().getTime() < 65000);
+    setStatus(pcFresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will wait for reconnection.", pcFresh);
     $("mobileStartButton").disabled = false;
     sessionUnsubscribe = onSnapshot(sessionRef, fresh => {
       const data = fresh.data();
@@ -44,7 +47,10 @@ async function validateSession() {
         stopCamera();
         setStatus("PC disconnected this scanner. Scan a new pairing QR code.");
         $("mobileStartButton").disabled = true;
-      } else setStatus("Connected to PC checkout. Ready to scan.", true);
+       } else {
+        const fresh = data?.pcLastSeenAt?.toDate && (Date.now() - data.pcLastSeenAt.toDate().getTime() < 65000);
+        setStatus(fresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will sync when it reconnects.", !!fresh);
+      }
     });
   } catch (error) {
     console.error(error);
@@ -104,5 +110,13 @@ async function stopCamera() {
 $("mobileStartButton").addEventListener("click", startCamera);
 $("mobileStopButton").addEventListener("click", stopCamera);
 window.addEventListener("pagehide", () => { if (cameraRunning) scanner?.stop().catch(() => {}); sessionUnsubscribe?.(); });
-window.addEventListener("online", () => { if (sessionId) setStatus("Internet restored. Recheck the pairing if scans do not send.", true); });
+window.addEventListener("online", () => { if (sessionId) validateSession(); });
+window.addEventListener("beforeinstallprompt", event => { event.preventDefault(); window.deferredInstallPrompt = event; const button = document.getElementById("installAppButton"); if (button) button.hidden = false; });
+window.addEventListener("appinstalled", () => { const button = document.getElementById("installAppButton"); if (button) button.hidden = true; toast("SAVRO Scanner installed successfully."); });
+if ("serviceWorker" in navigator) window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(err => console.warn("Service worker registration failed:", err)));
+const installButton = document.getElementById("installAppButton");
+installButton?.addEventListener("click", async () => {
+  if (window.deferredInstallPrompt) { window.deferredInstallPrompt.prompt(); await window.deferredInstallPrompt.userChoice; window.deferredInstallPrompt = null; installButton.hidden = true; }
+  else toast("On iPhone use Share → Add to Home Screen. On Android use the browser menu → Install app.");
+});
 validateSession();
