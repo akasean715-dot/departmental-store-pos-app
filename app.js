@@ -128,7 +128,7 @@ function highlightScan() {
   $("reader").classList.add("scan-success"); setTimeout(() => $("reader").classList.remove("scan-success"), 450);
 }
 function playBeep() {
-  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = .07; osc.start(); osc.stop(ctx.currentTime + .11); osc.onended = () => ctx.close(); } catch {}
+  try { const ctx = new (window.AudioContext || window.webkitAudioContext)(); const osc = ctx.createOscillator(); const gain = ctx.createGain(); osc.connect(gain); gain.connect(ctx.destination); osc.frequency.value = 880; gain.gain.value = 1.0; osc.start(); osc.stop(ctx.currentTime + .35); osc.onended = () => ctx.close(); } catch {}
 }
 async function startCamera() {
   if (!window.Html5Qrcode) { toast("Scanner library did not load. Check your internet connection.", "error"); return; }
