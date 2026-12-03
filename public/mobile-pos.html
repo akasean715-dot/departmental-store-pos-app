@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#172554"><meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="SAVRO Billing">
+  <title>SAVRO · Mobile Billing Counter</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="mobile-pos.css">
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+</head>
+<body>
+<header class="mp-top"><a class="mp-brand" href="index.html"><span class="mp-mark">S</span><span><b>SAVRO</b><small>MOBILE BILLING COUNTER</small></span></a><span class="mp-status"><i id="connectionDot"></i><span id="connectionText">Connecting…</span></span></header>
+<main class="mp-main">
+  <div class="mp-heading"><div><p class="eyebrow">SECOND CHECKOUT</p><h1>Billing Counter</h1><p class="muted">This phone has its own cart, separate from the PC counter.</p></div><a class="mp-link" href="index.html">PC Counter ↗</a></div>
+  <section class="mp-card mp-add">
+    <div class="mp-section-title"><div><h2>Add products</h2><p>Scan a barcode or search your catalogue</p></div><span class="mp-count" id="productCount">Live catalogue</span></div>
+    <div class="mp-search"><input id="productSearch" type="search" placeholder="Product name or barcode…" autocomplete="off"><button id="searchButton">Search</button></div>
+    <div id="searchResults" class="mp-results"></div>
+    <div class="mp-scan"><div><b>Camera barcode scanner</b><small>Use your phone's rear camera</small></div><button id="cameraToggle" class="mp-secondary">Start camera</button></div>
+    <div id="reader" class="mp-reader"></div><p id="scannerStatus" class="mp-hint">Camera is stopped.</p>
+    <div class="mp-manual"><input id="manualBarcode" type="text" placeholder="Or enter barcode manually"><button id="manualAdd">Add</button></div>
+  </section>
+  <section class="mp-card mp-cart">
+    <div class="mp-section-title"><div><h2>Current bill</h2><p><b id="cartItemCount">0</b> units in this mobile bill</p></div><button id="clearCart" class="mp-text-btn">Clear</button></div>
+    <div id="cartItems" class="mp-cart-items"><div class="mp-empty"><span>🛒</span><b>Your mobile cart is empty</b><small>Scan or search for a product to begin.</small></div></div>
+    <div class="mp-totals"><div><span>Subtotal</span><b id="subtotal">₹0.00</b></div><div><span>Total GST</span><b id="gstTotal">₹0.00</b></div><div class="mp-grand"><span>Grand total</span><b id="grandTotal">₹0.00</b></div></div>
+    <button id="checkoutButton" class="mp-checkout" disabled>Complete sale <span id="checkoutAmount">₹0.00</span></button>
+    <p class="mp-foot">Stock is updated when a sale is successfully saved. Your cart is kept separate from the PC counter.</p>
+  </section>
+</main>
+<div id="paymentModal" class="mp-modal" aria-hidden="true"><div class="mp-dialog"><button class="mp-close" data-close="paymentModal">×</button><p class="eyebrow">PAYMENT</p><h2>Complete this sale</h2><p class="muted">Choose how the customer paid.</p><div class="mp-payments"><button data-payment="Cash">💵 <b>Cash</b></button><button data-payment="UPI">📱 <b>UPI</b></button></div><p class="mp-pay-total">Grand total <b id="paymentGrandTotal">₹0.00</b></p></div></div>
+<div id="receiptModal" class="mp-modal" aria-hidden="true"><div class="mp-dialog mp-receipt"><button class="mp-close no-print" data-close="receiptModal">×</button><div id="receiptContent"></div><div class="mp-receipt-actions no-print"><button class="mp-secondary" data-close="receiptModal">Close</button><button id="printReceipt" class="mp-primary">Print receipt</button></div></div></div>
+<div id="toast" class="mp-toast" role="status"></div>
+<script type="module" src="mobile-pos.js"></script>
+</body></html>
