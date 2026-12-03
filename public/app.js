@@ -1,6 +1,6 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
 import {
-  getFirestore, doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc,
+  getFirestore, doc, collection, getDoc, getDocs, setDoc, addDoc, updateDoc, deleteDoc, deleteField,
   onSnapshot, query, where, orderBy, limit, Timestamp, runTransaction,
   enableIndexedDbPersistence
 } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
@@ -215,8 +215,10 @@ function watchMobileScannerSession(sessionId) {
   mobileSessionUnsubscribe = onSnapshot(sessionRef, sessionSnap => {
     const data = sessionSnap.data();
     if (data?.active && data.connected) {
+      const lastSeen = data.pcLastSeenAt?.toDate?.().getTime?.() || 0;
+      const pcIsOnline = lastSeen > 0 && Date.now() - lastSeen < 45000;
       $("mobilePairStatus").textContent = "Phone paired · " +
-        (data.pcOnline === false ? "PC offline — scans will sync when it reconnects" : "Ready to scan products");
+        (pcIsOnline ? "Ready to scan products" : "PC offline — scans will sync when it reconnects");
     } else if (data?.active) {
       $("mobilePairStatus").textContent = "Waiting for your phone to connect · Pairing is saved on this device";
     } else {
@@ -265,15 +267,15 @@ async function connectMobileScanner() {
     }
     if (!existing?.exists() || !existing.data()?.active || (existing.data()?.expiresAt?.toDate?.() || new Date(0)) < new Date()) {
       sessionId = crypto.randomUUID().replace(/-/g, "");
-      const expiresAt = new Date(Date.now() + 365 * 24 * 60 * 60 * 1000);
       await setDoc(doc(scannerSessionsCol, sessionId), {
         active: true, connected: false, pcOnline: true,
-        createdAt: Timestamp.now(), pcLastSeenAt: Timestamp.now(),
-        expiresAt: Timestamp.fromDate(expiresAt)
+        createdAt: Timestamp.now(), pcLastSeenAt: Timestamp.now()
       });
       localStorage.setItem("savroScannerSessionId", sessionId);
     } else {
-      await updateDoc(doc(scannerSessionsCol, sessionId), { active: true, pcOnline: true, pcLastSeenAt: Timestamp.now() });
+      await updateDoc(doc(scannerSessionsCol, sessionId), {
+        active: true, pcOnline: true, pcLastSeenAt: Timestamp.now(), expiresAt: deleteField()
+      });
     }
     watchMobileScannerSession(sessionId);
     const scannerUrl = new URL("mobile-scanner.html", window.location.href);
@@ -298,7 +300,8 @@ async function markPcOnline() {
   try {
     await updateDoc(doc(scannerSessionsCol, sessionId), {
       pcOnline: true,
-      pcLastSeenAt: Timestamp.now()
+      pcLastSeenAt: Timestamp.now(),
+      expiresAt: deleteField()
     });
     if (!activeMobileSessionId) watchMobileScannerSession(sessionId);
   } catch (error) {

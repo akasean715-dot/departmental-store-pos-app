@@ -1,5 +1,5 @@
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-app.js";
-import { getFirestore, doc, getDoc, addDoc, updateDoc, collection, Timestamp, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
+import { getFirestore, doc, getDoc, addDoc, updateDoc, collection, Timestamp, onSnapshot, deleteField } from "https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore.js";
 import { firebaseConfig } from "./firebase-config.js";
 
 const app = initializeApp(firebaseConfig);
@@ -12,10 +12,10 @@ const sessionId = params.get("session") || localStorage.getItem("savroScannerSes
 if (params.get("session")) localStorage.setItem("savroScannerSessionId", params.get("session"));
 let scanner = null, cameraRunning = false, lastCode = "", lastAt = 0, sessionUnsubscribe = null;
 
-function setStatus(message, connected = false) {
+function setStatus(message, pcOnline = false, paired = false) {
   $("mobileSessionStatus").textContent = message;
-  $("mobileConnectionDot").className = connected ? "online" : "offline";
-  $("mobileConnectionText").textContent = connected ? "Paired with PC" : "Not connected";
+  $("mobileConnectionDot").className = pcOnline ? "online" : "offline";
+  $("mobileConnectionText").textContent = paired ? (pcOnline ? "Paired · PC online" : "Paired · PC offline") : "Not connected";
 }
 function toast(message) {
   $("mobileToast").textContent = message;
@@ -32,25 +32,27 @@ async function validateSession() {
   try {
     const sessionRef = doc(sessionsCol, sessionId);
     const snap = await getDoc(sessionRef);
-    if (!snap.exists() || !snap.data().active || (snap.data().expiresAt?.toDate?.() || new Date(0)) < new Date()) {
+    const expiresAt = snap.data()?.expiresAt?.toDate?.();
+    if (!snap.exists() || !snap.data().active || (expiresAt && expiresAt < new Date())) {
       localStorage.removeItem("savroScannerSessionId");
       setStatus("This pairing code has expired or was disconnected. Generate a new QR code on the PC.");
       return;
     }
-    await updateDoc(sessionRef, { connected: true, connectedAt: Timestamp.now() });
-    const pcFresh = snap.data().pcLastSeenAt?.toDate && (Date.now() - snap.data().pcLastSeenAt.toDate().getTime() < 120000);
-    setStatus(pcFresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will wait for reconnection.", pcFresh);
+    await updateDoc(sessionRef, { connected: true, connectedAt: Timestamp.now(), expiresAt: deleteField() });
+    const pcFresh = snap.data().pcLastSeenAt?.toDate && (Date.now() - snap.data().pcLastSeenAt.toDate().getTime() < 45000);
+    setStatus(pcFresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will wait for reconnection.", !!pcFresh, true);
     $("mobileStartButton").disabled = false;
     sessionUnsubscribe?.();
     sessionUnsubscribe = onSnapshot(sessionRef, fresh => {
       const data = fresh.data();
-      if (!fresh.exists() || !data?.active || (data.expiresAt?.toDate?.() || new Date(0)) < new Date()) {
+      const sessionExpiry = data?.expiresAt?.toDate?.();
+      if (!fresh.exists() || !data?.active || (sessionExpiry && sessionExpiry < new Date())) {
         stopCamera();
         setStatus("PC disconnected this scanner. Scan a new pairing QR code.");
         $("mobileStartButton").disabled = true;
        } else {
         const fresh = data?.pcLastSeenAt?.toDate && (Date.now() - data.pcLastSeenAt.toDate().getTime() < 120000);
-        setStatus(fresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will sync when it reconnects.", !!fresh);
+        setStatus(fresh ? "Connected to PC checkout. Ready to scan." : "Paired · PC is offline. Scans will sync when it reconnects.", !!fresh, true);
       }
     });
   } catch (error) {
