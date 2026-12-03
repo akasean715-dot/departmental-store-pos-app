@@ -61,7 +61,7 @@ onSnapshot(cartRef, snap => {
 window.addEventListener("online", () => setConnection(true, "Online · live sync"));
 window.addEventListener("offline", () => setConnection(false, "Offline"));
 
-async function addBarcode(code) {
+async function addBarcode(code, options = {}) {
   const barcode = String(code || "").trim();
   if (!barcode) return;
 
@@ -70,6 +70,14 @@ async function addBarcode(code) {
     const productSnap = await getDoc(productRef);
 
     if (!productSnap.exists()) {
+      // Camera reads can occasionally be unclear. Ask before registering an unknown
+      // camera result so a misread never silently becomes a new catalogue product.
+      if (options.source && options.source.includes("camera")) {
+        const proceed = confirm(
+          `The camera read barcode "${barcode}", but it is not in your product catalogue.\\n\\nCheck that the digits match the printed barcode before adding this product. Continue?`
+        );
+        if (!proceed) return;
+      }
       $("formBarcode").value = barcode;
       $("formName").value = "";
       $("formPrice").value = "";
@@ -201,7 +209,7 @@ function watchMobileScannerSession(sessionId) {
         try {
           await updateDoc(scanDoc.ref, { status: "processing", receivedAt: Timestamp.now() });
           $("mobilePairStatus").textContent = `Phone connected · Last barcode received: ${scan.barcode}`;
-          await addBarcode(scan.barcode);
+          await addBarcode(scan.barcode, { source: scan.source || "mobile-camera" });
           await updateDoc(scanDoc.ref, { status: "processed", processedAt: Timestamp.now() });
         } catch (error) {
           console.error("Mobile scan could not be processed:", error);
@@ -292,19 +300,53 @@ $("copyMobileLink").addEventListener("click", async () => {
   catch { toast("Could not copy link. Scan the QR code instead.", "error"); }
 });
 
+function isValidRetailCameraRead(decoded, decodedResult) {
+  const code = String(decoded || "").trim();
+  if (!code) return false;
+
+  // html5-qrcode reports the decoded symbology. The scanner is configured below
+  // for retail linear formats only (no QR codes / arbitrary 2D text).
+  const formatName = decodedResult?.result?.format?.formatName || "";
+  const digits = code.replace(/\\s+/g, "");
+  const checkDigitValid = (length, weights) => {
+    if (!new RegExp(`^\\\\d{${length}}$`).test(digits)) return false;
+    const body = digits.slice(0, -1).split("").map(Number);
+    const sum = body.reduce((total, digit, index) => total + digit * weights[index % weights.length], 0);
+    return (10 - (sum % 10)) % 10 === Number(digits.slice(-1));
+  };
+
+  if (formatName === "EAN_13") return checkDigitValid(13, [1, 3]);
+  if (formatName === "EAN_8") return checkDigitValid(8, [3, 1]);
+  if (formatName === "UPC_A") return checkDigitValid(12, [3, 1]);
+  return true; // Code 128 / Code 39 / ITF do not use a universal check digit.
+}
+
 async function startCamera() {
   if (!window.Html5Qrcode) { toast("Scanner library did not load. Check your internet connection.", "error"); return; }
   try {
-    scanner = scanner || new Html5Qrcode("reader");
+    const retailFormats = [
+      Html5QrcodeSupportedFormats.EAN_13,
+      Html5QrcodeSupportedFormats.EAN_8,
+      Html5QrcodeSupportedFormats.UPC_A,
+      Html5QrcodeSupportedFormats.UPC_E,
+      Html5QrcodeSupportedFormats.CODE_128,
+      Html5QrcodeSupportedFormats.CODE_39,
+      Html5QrcodeSupportedFormats.ITF
+    ];
+    scanner = scanner || new Html5Qrcode("reader", { formatsToSupport: retailFormats, verbose: false });
     const cameras = await Html5Qrcode.getCameras();
     if (!cameras.length) throw new Error("No camera found.");
     const rear = cameras.find(c => /back|rear|environment/i.test(c.label));
     const cameraId = rear?.id || cameras[cameras.length - 1].id;
     await scanner.start(cameraId, { fps: 10, qrbox: { width: 250, height: 150 }, aspectRatio: 1.5 },
-      decoded => {
+      (decoded, decodedResult) => {
         const now = Date.now();
         if (scanCooldown || now - lastScanAt < 1500) return;
-        scanCooldown = true; lastScanAt = now; addBarcode(decoded);
+        if (!isValidRetailCameraRead(decoded, decodedResult)) {
+          $("scannerStatus").textContent = "Barcode read was unclear. Hold steady and align one barcode inside the frame.";
+          return;
+        }
+        scanCooldown = true; lastScanAt = now; addBarcode(decoded, { source: "pc-camera" });
         setTimeout(() => { scanCooldown = false; }, 1500);
       }, () => {});
     cameraRunning = true; $("cameraToggle").textContent = "Stop Camera"; $("scannerStatus").textContent = "Camera active. Point it at a barcode or QR code.";

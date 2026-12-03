@@ -67,7 +67,7 @@ async function sendBarcode(rawCode) {
   $("mobileLastScan").textContent = barcode;
   $("mobileScanFeedback").textContent = "Sending barcode to PC…";
   try {
-    await addDoc(scansCol, { sessionId, barcode, status: "pending", createdAt: Timestamp.now() });
+    await addDoc(scansCol, { sessionId, barcode, source: "mobile-camera", status: "pending", createdAt: Timestamp.now() });
     $("mobileScanFeedback").textContent = "Sent to PC checkout ✓";
     try {
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
@@ -81,16 +81,48 @@ async function sendBarcode(rawCode) {
     toast("Barcode could not be sent to the PC.");
   }
 }
+function isValidRetailCameraRead(decoded, decodedResult) {
+  const code = String(decoded || "").trim();
+  if (!code) return false;
+  const formatName = decodedResult?.result?.format?.formatName || "";
+  const digits = code.replace(/\\s+/g, "");
+  const checkDigitValid = (length, weights) => {
+    if (!new RegExp(`^\\\\d{${length}}$`).test(digits)) return false;
+    const body = digits.slice(0, -1).split("").map(Number);
+    const sum = body.reduce((total, digit, index) => total + digit * weights[index % weights.length], 0);
+    return (10 - (sum % 10)) % 10 === Number(digits.slice(-1));
+  };
+  if (formatName === "EAN_13") return checkDigitValid(13, [1, 3]);
+  if (formatName === "EAN_8") return checkDigitValid(8, [3, 1]);
+  if (formatName === "UPC_A") return checkDigitValid(12, [3, 1]);
+  return true;
+}
+
 async function startCamera() {
   try {
     if (!window.Html5Qrcode) throw new Error("Camera scanner library did not load. Refresh this page.");
-    scanner = scanner || new Html5Qrcode("mobileReader");
+    const retailFormats = [
+      Html5QrcodeSupportedFormats.EAN_13,
+      Html5QrcodeSupportedFormats.EAN_8,
+      Html5QrcodeSupportedFormats.UPC_A,
+      Html5QrcodeSupportedFormats.UPC_E,
+      Html5QrcodeSupportedFormats.CODE_128,
+      Html5QrcodeSupportedFormats.CODE_39,
+      Html5QrcodeSupportedFormats.ITF
+    ];
+    scanner = scanner || new Html5Qrcode("mobileReader", { formatsToSupport: retailFormats, verbose: false });
     const cameras = await Html5Qrcode.getCameras();
     if (!cameras.length) throw new Error("No camera was found on this phone.");
     const rear = cameras.find(c => /back|rear|environment/i.test(c.label));
     await scanner.start(rear?.id || cameras[cameras.length - 1].id,
       { fps: 12, qrbox: { width: 280, height: 140 }, aspectRatio: 1.6 },
-      decoded => sendBarcode(decoded), () => {});
+      (decoded, decodedResult) => {
+        if (!isValidRetailCameraRead(decoded, decodedResult)) {
+          $("mobileScanFeedback").textContent = "Barcode read unclear. Hold steady and align one barcode inside the frame.";
+          return;
+        }
+        sendBarcode(decoded);
+      }, () => {});
     cameraRunning = true;
     $("mobileStartButton").disabled = true;
     $("mobileStopButton").disabled = false;
